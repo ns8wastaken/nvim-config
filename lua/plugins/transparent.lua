@@ -27,8 +27,8 @@ local transparent = require("transparent")
 
 transparent.setup(opts)
 
-transparent.clear_prefix("Telescope")
-transparent.clear_prefix("Notify")
+-- transparent.clear_prefix("Telescope")
+-- transparent.clear_prefix("Notify")
 transparent.clear_prefix("Grug")
 
 vim.g.transparent_groups = vim.list_extend(
