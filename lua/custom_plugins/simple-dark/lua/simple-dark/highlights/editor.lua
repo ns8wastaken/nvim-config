@@ -45,7 +45,7 @@ return function(c) return {
     PmenuThumb = { bg = c.fg },
 
     -- Misc
-    NonText     = { fg = "#444444" },
+    NonText     = { fg = "#707070" },
     EndOfBuffer = { fg = c.bg },
     MatchParen  = { fg = c.keyword, bold = true },
     Conceal     = { fg = c.fg_dim },
