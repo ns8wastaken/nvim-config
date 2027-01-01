@@ -142,7 +142,7 @@ function M.setup(opts)
     M.usage_file = vim.fn.stdpath("data") .. "/usage/usage"
     M.usage_last_file = vim.fn.stdpath("data") .. "/usage/usage_last"
     M.mode = opts.mode or "float" -- float, print, notify
-    local timer_interval = (opts.timer_interval_s * 1000) or 60000 -- ms, default 1min
+    local timer_interval = (opts.timer_interval_s or 60) * 1000 -- ms, default 1min
 
     -- Ensure directory exists
     local usage_dir = vim.fn.stdpath("data") .. "/usage"

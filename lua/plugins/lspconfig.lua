@@ -110,20 +110,6 @@ vim.lsp.config("lua_ls", {
 --     }
 -- })
 --
--- -- Svelte
--- vim.lsp.enable("svelte")
--- vim.lsp.config("svelte", {
---     capabilities = capabilities,
---     -- on_attach = enable_inlayhints,
---
---     -- This doesnt seem to work
---     settings = {
---         tyepscript = {
---             inlayHints = {
---                 variableTypes = {
---                     enabled = false
---                 }
---             }
---         }
---     }
--- })
+-- Svelte
+vim.lsp.enable("svelte")
+vim.lsp.config("svelte", { capabilities = capabilities })

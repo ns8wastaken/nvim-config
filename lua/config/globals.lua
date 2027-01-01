@@ -22,6 +22,12 @@ vim.g.save_colorscheme = function()
     end
 end
 
+-- Persist whatever colorscheme gets picked (e.g. via <Leader>cs)
+vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("SaveColorscheme", { clear = true }),
+    callback = function() vim.g.save_colorscheme() end,
+})
+
 vim.g.load_colorscheme = function()
     local f = io.open(colorscheme_file, "r")
 

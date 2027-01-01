@@ -8,7 +8,7 @@ map('n', "<Leader>w", "<Cmd>w<CR>")
 -- Copy / paste
 map('v', "<C-c>", '"+y')
 map('i', "<C-v>", '<Esc>"+pa')
-map('n', "<C-v>", '<Esc>"+pa')
+map('n', "<Leader>p", '"+p') -- not <C-v>, that's visual-block mode
 
 -- Exit insert mode
 map('i', "jk", "<Esc>")

@@ -20,6 +20,22 @@ with pkgs.vimPlugins; [
   # --- Core ---
   {plugin = blink-cmp;}
   {plugin = nvim-colorizer-lua;}
+  {
+    # Not in nixpkgs, built from GitHub
+    plugin = pkgs.vimUtils.buildVimPlugin {
+      pname = "compile-mode.nvim";
+      version = "unstable-2026-12-30";
+      src = pkgs.fetchFromGitHub {
+        owner = "ej-shafran";
+        repo = "compile-mode.nvim";
+        rev = "a4a7135d3cf44f77a9c8daf4a786427120005cbd";
+        hash = "sha256-KoIZw9VIGGBJneC+kqLg73w7X7faLVEhol1ckUWuUEg=";
+      };
+      dependencies = [plenary-nvim];
+      doCheck = false;
+    };
+    deps = [plenary-nvim baleia-nvim];
+  }
   {plugin = fidget-nvim;}
   {plugin = grug-far-nvim;}
   {plugin = lualine-nvim;}
