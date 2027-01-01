@@ -1,210 +1,300 @@
+-- Tracks how long you actively use Neovim.
+--
+-- Time only counts while you're active: each keypress/cursor move/scroll/etc. keeps you
+-- "active" for `idle_timeout_s` seconds. Idle time, suspend and unfocused time don't count,
+-- and it works without terminal focus events.
+--
+-- Data lives in stdpath("data")/usage/usage.json as { legacy = <secs>, days = { ["YYYY-MM-DD"] = <secs> } }.
+-- Each instance keeps its unsaved seconds in memory and merges them into the file on flush,
+-- so several instances running at once add up correctly.
+
+local uv = vim.uv
+
 local M = {
-    usage_file = nil,       -- Total accumulated time
-    usage_last_file = nil,  -- Time of last update
-    mode = nil,
-    timer = nil, -- Store timer for control
+    config = {
+        mode = "float",        -- "float" / "notify" / "print"
+        timer_interval_s = 60, -- How often time is accounted for and saved to disk
+        idle_timeout_s = 300,  -- Inactivity after which you count as idle
+    },
 }
 
--- Utility to read file with error handling
-function M.read_number(file)
-    local ok, lines = pcall(vim.fn.readfile, file)
-    if not ok or not lines[1] or not tonumber(lines[1]) then
-        return 0
+local state = {
+    data_dir = nil,
+    data_file = nil,
+    data = { legacy = 0, days = {} }, -- Last known on-disk data (all instances)
+    pending = {},                     -- Seconds not yet written to disk, by day
+    last_tick = 0,                    -- Up to when time has been accounted
+    last_activity = 0,
+    timer = nil,
+}
+
+-- =========================== Storage ===========================
+
+local function read_file(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local content = f:read("*a")
+    f:close()
+    return content
+end
+
+local function load_data()
+    local content = read_file(state.data_file)
+    if content and #content > 0 then
+        local ok, decoded = pcall(vim.json.decode, content)
+        if ok and type(decoded) == "table" then
+            decoded.legacy = tonumber(decoded.legacy) or 0
+            decoded.days = type(decoded.days) == "table" and decoded.days or {}
+            return decoded
+        end
     end
-    return tonumber(lines[1])
+    return { legacy = 0, days = {} }
 end
 
--- Utility to write file with error handling
-function M.write_number(file, value)
-    pcall(vim.fn.writefile, { tostring(value) }, file)
+-- Write atomically (tmp file + rename) so a crash or a second instance can't leave a half-written file
+local function write_data(data)
+    local tmp = state.data_file .. ".tmp." .. uv.os_getpid()
+    local f = io.open(tmp, "w")
+    if not f then return end
+    f:write(vim.json.encode(data))
+    f:close()
+    os.rename(tmp, state.data_file)
 end
 
--- Reset last usage timestamp
-function M.reset_last_usage()
-    M.write_number(M.usage_last_file, os.time())
+-- One-time import of the old single-number `usage` file as the "legacy" total
+local function migrate_old_format()
+    if uv.fs_stat(state.data_file) then return end
+
+    local old_total = tonumber((read_file(state.data_dir .. "/usage") or ""):match("%d+")) or 0
+    write_data({ legacy = old_total, days = {} })
 end
 
--- Update usage time
-function M.update_usage()
-    local last_usage_time = M.read_number(M.usage_last_file)
-    local total_usage = M.read_number(M.usage_file)
+-- =========================== Tracking ===========================
+
+local function today(t)
+    return os.date("%Y-%m-%d", t)
+end
+
+--- Credit active time between the last tick and now
+function M.account()
     local now = os.time()
-    if last_usage_time > 0 and now > last_usage_time then
-        total_usage = total_usage + (now - last_usage_time)
-        M.write_number(M.usage_file, total_usage)
+    -- You're considered active until `idle_timeout_s` after your last activity
+    local credited_until = math.min(now, state.last_activity + M.config.idle_timeout_s)
+    local seconds = credited_until - state.last_tick
+
+    if seconds > 0 then
+        local day = today(credited_until)
+        state.pending[day] = (state.pending[day] or 0) + seconds
     end
-    M.reset_last_usage()
+    state.last_tick = now
 end
 
--- Format time into hours, minutes, seconds
-function M.format_time(seconds)
-    local hours = math.floor(seconds / 3600)
-    local minutes = math.floor((seconds % 3600) / 60)
-    local secs = seconds % 60
-    return string.format(
-        "You have %d hour%s, %d minute%s, and %d second%s on Neovim.",
-        hours,   hours   == 1 and "" or "s",
-        minutes, minutes == 1 and "" or "s",
-        secs,    secs    == 1 and "" or "s"
-    )
-end
-
--- Display usage
-function M.display_usage()
-    M.update_usage()
-    local total_usage = M.read_number(M.usage_file)
-    local total_usage_text = M.format_time(total_usage)
-
-    if M.mode == "print" then
-        print(total_usage_text)
-        return
-    elseif M.mode == "notify" then
-        vim.notify(total_usage_text)
+--- Merge pending seconds into the file on disk
+function M.flush()
+    if next(state.pending) == nil then
+        state.data = load_data() -- Still pick up other instances' time
         return
     end
 
-    local width = #total_usage_text
-    local height = 1
-    local row = math.floor(vim.o.lines / 2 - height / 2)
-    local col = math.floor(vim.o.columns / 2 - width / 2)
+    local data = load_data()
+    for day, seconds in pairs(state.pending) do
+        data.days[day] = (data.days[day] or 0) + seconds
+    end
+    write_data(data)
 
-    -- Create buffer
+    state.data = data
+    state.pending = {}
+end
+
+local function on_activity()
+    local now = os.time()
+    if now - state.last_activity > M.config.idle_timeout_s then
+        -- Coming back from idle: close out the old active period, start counting from now
+        M.account()
+        state.last_tick = now
+    end
+    state.last_activity = now
+end
+
+-- =========================== Stats ===========================
+
+local function day_total(day)
+    return (state.data.days[day] or 0) + (state.pending[day] or 0)
+end
+
+--- Sum of the last `n` days including today
+local function last_days_total(n)
+    local d = os.date("*t")
+    local noon = os.time({ year = d.year, month = d.month, day = d.day, hour = 12 }) -- noon avoids DST edge cases
+    local total = 0
+    for i = 0, n - 1 do
+        total = total + day_total(today(noon - i * 86400))
+    end
+    return total
+end
+
+local function all_time_total()
+    local total = state.data.legacy
+    for _, seconds in pairs(state.data.days) do
+        total = total + seconds
+    end
+    for _, seconds in pairs(state.pending) do
+        total = total + seconds
+    end
+    return total
+end
+
+function M.format_duration(seconds)
+    local h = math.floor(seconds / 3600)
+    local m = math.floor(seconds % 3600 / 60)
+    local s = seconds % 60
+    if h > 0 then
+        return string.format("%dh %02dm", h, m)
+    elseif m > 0 then
+        return string.format("%dm %02ds", m, s)
+    end
+    return string.format("%ds", s)
+end
+
+--- Stats as lines of text
+function M.stats_lines()
+    M.account()
+    local rows = {
+        { "Today",        day_total(today()) },
+        { "Last 7 days",  last_days_total(7) },
+        { "Last 30 days", last_days_total(30) },
+        { "All time",     all_time_total() },
+    }
+
+    local lines = {}
+    for _, row in ipairs(rows) do
+        table.insert(lines, string.format(" %-13s %10s ", row[1], M.format_duration(row[2])))
+    end
+    return lines
+end
+
+-- =========================== Display ===========================
+
+local function open_float()
+    local lines = M.stats_lines()
+    local width = vim.fn.strdisplaywidth(lines[1])
+    local height = #lines
+
     local buf = vim.api.nvim_create_buf(false, true)
-    local win_opts = {
+    vim.bo[buf].bufhidden = "wipe"
+    vim.api.nvim_buf_set_lines(buf, 0, -1, true, lines)
+    vim.bo[buf].modifiable = false
+
+    local win = vim.api.nvim_open_win(buf, true, {
         relative = "editor",
-        row      = row,
-        col      = col,
+        row      = math.floor((vim.o.lines - height) / 2),
+        col      = math.floor((vim.o.columns - width) / 2),
         width    = width,
         height   = height,
         style    = "minimal",
-        border   = "rounded"
-    }
+        border   = "rounded",
+        title    = " Neovim usage ",
+        title_pos = "center",
+    })
 
-    -- Open float window
-    local win = vim.api.nvim_open_win(buf, true, win_opts)
-    vim.api.nvim_buf_set_lines(buf, 0, -1, true, { total_usage_text })
-    vim.api.nvim_set_option_value("modifiable", false, { buf = buf })
+    -- Hide cursor, restoring the exact previous state on close
+    local saved_cursor_hl = vim.api.nvim_get_hl(0, { name = "Cursor" })
+    local saved_guicursor = vim.o.guicursor
+    vim.api.nvim_set_hl(0, "Cursor", vim.tbl_extend("force", saved_cursor_hl, { blend = 100 }))
+    vim.o.guicursor = "a:Cursor/lCursor"
 
-    -- Hide cursor
-    vim.cmd("silent hi Cursor blend=100")
-    local cursor_opts = vim.api.nvim_get_option_value("guicursor", { scope = "global" })
-    vim.api.nvim_set_option_value("guicursor", "a:Cursor/lCursor", { scope = "global" })
-
-    -- Allow quitting just by pressing `q`
-    vim.keymap.set('n', 'q', "<cmd>close<cr>", { buffer = buf, silent = true })
-
-    -- Timer for real-time updates
-    local update_timer = vim.uv.new_timer()
-    update_timer:start(1000, 1000, vim.schedule_wrap(function()
-        if not vim.api.nvim_win_is_valid(win) then
-            update_timer:stop()
-            update_timer:close()
-            return
-        end
-
-        M.update_usage()
-        total_usage = M.read_number(M.usage_file)
-        total_usage_text = M.format_time(total_usage)
-        vim.api.nvim_set_option_value("modifiable", true, { buf = buf })
-        vim.api.nvim_buf_set_lines(buf, 0, -1, true, { total_usage_text })
-        vim.api.nvim_set_option_value("modifiable", false, { buf = buf })
-
-        -- Update window width if text length changes
-        if #total_usage_text ~= width then
-            width = #total_usage_text
-            win_opts.width = width
-            win_opts.col = math.floor(vim.o.columns / 2 - width / 2)
-            if vim.api.nvim_win_is_valid(win) then
-                vim.api.nvim_win_set_config(win, win_opts)
-            end
-        end
+    -- Live-update every second
+    local timer = uv.new_timer()
+    timer:start(1000, 1000, vim.schedule_wrap(function()
+        if not vim.api.nvim_buf_is_valid(buf) then return end
+        vim.bo[buf].modifiable = true
+        vim.api.nvim_buf_set_lines(buf, 0, -1, true, M.stats_lines())
+        vim.bo[buf].modifiable = false
     end))
 
-    -- Create autocmd to delete floating window when leaving/closing it
-    local augroup = vim.api.nvim_create_augroup("Usage", { clear = true })
-    vim.api.nvim_create_autocmd("BufLeave", {
-        buffer = buf,
-        group = augroup,
-        callback = function()
-            update_timer:stop()
-            update_timer:close()
-            vim.api.nvim_buf_delete(buf, { force = true })
-            vim.api.nvim_del_augroup_by_id(augroup)
-            -- Reset cursor
-            vim.cmd("hi Cursor blend=0")
-            vim.api.nvim_set_option_value("guicursor", cursor_opts, { scope = "global" })
+    local function close()
+        if vim.api.nvim_win_is_valid(win) then
+            vim.api.nvim_win_close(win, true)
         end
+    end
+
+    for _, key in ipairs({ "q", "<Esc>" }) do
+        vim.keymap.set("n", key, close, { buffer = buf, silent = true, nowait = true })
+    end
+
+    -- Close when focus leaves; clean up however the window got closed
+    vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = close })
+    vim.api.nvim_create_autocmd("WinClosed", {
+        pattern = tostring(win),
+        once = true,
+        callback = function()
+            timer:stop()
+            timer:close()
+            vim.api.nvim_set_hl(0, "Cursor", saved_cursor_hl)
+            vim.o.guicursor = saved_guicursor
+        end,
     })
 end
 
+function M.display_usage()
+    M.flush() -- Include other instances' time
+
+    if M.config.mode == "float" then
+        open_float()
+        return
+    end
+
+    local text = table.concat(vim.tbl_map(vim.trim, M.stats_lines()), "\n")
+    if M.config.mode == "notify" then
+        vim.notify(text, vim.log.levels.INFO, { title = "Neovim usage" })
+    else
+        print(text)
+    end
+end
+
+-- =========================== Setup ===========================
+
 function M.setup(opts)
-    opts = opts or {}
-    M.usage_file = vim.fn.stdpath("data") .. "/usage/usage"
-    M.usage_last_file = vim.fn.stdpath("data") .. "/usage/usage_last"
-    M.mode = opts.mode or "float" -- float, print, notify
-    local timer_interval = (opts.timer_interval_s or 60) * 1000 -- ms, default 1min
+    M.config = vim.tbl_deep_extend("force", M.config, opts or {})
 
-    -- Ensure directory exists
-    local usage_dir = vim.fn.stdpath("data") .. "/usage"
-    if vim.fn.isdirectory(usage_dir) == 0 then
-        vim.fn.mkdir(usage_dir, 'p')
-    end
+    state.data_dir = vim.fn.stdpath("data") .. "/usage"
+    state.data_file = state.data_dir .. "/usage.json"
+    vim.fn.mkdir(state.data_dir, "p")
 
-    -- Initialize files if they don't exist
-    if vim.fn.filereadable(M.usage_file) == 0 then
-        M.write_number(M.usage_file, 0)
-    end
-    if vim.fn.filereadable(M.usage_last_file) == 0 then
-        M.write_number(M.usage_last_file, os.time())
-    end
+    migrate_old_format()
+    state.data = load_data()
 
-    -- Set last usage to now
-    M.reset_last_usage()
-
-    -- Timer-based updates
-    M.timer = vim.uv.new_timer()
-    M.timer:start(0, timer_interval, vim.schedule_wrap(M.update_usage))
+    local now = os.time()
+    state.last_tick = now
+    state.last_activity = now -- Opening nvim counts as activity
 
     local group = vim.api.nvim_create_augroup("UsageTracking", { clear = true })
 
-    -- Stop timer on focus lost
-    vim.api.nvim_create_autocmd("FocusLost", {
+    vim.api.nvim_create_autocmd({
+        "CursorMoved", "CursorMovedI", "InsertCharPre", "TextChanged", "TextChangedI",
+        "ModeChanged", "CmdlineChanged", "WinScrolled", "FocusGained", "BufEnter",
+    }, { group = group, callback = on_activity })
+
+    -- Periodically account and save
+    if state.timer then state.timer:close() end
+    state.timer = uv.new_timer()
+    local interval = M.config.timer_interval_s * 1000
+    state.timer:start(interval, interval, vim.schedule_wrap(function()
+        M.account()
+        M.flush()
+    end))
+
+    vim.api.nvim_create_autocmd("VimLeavePre", {
         group = group,
         callback = function()
-            if M.timer then
-                M.timer:stop()
-            end
-        end
+            state.timer:stop()
+            state.timer:close()
+            M.account()
+            M.flush()
+        end,
     })
 
-    -- Resume timer on focus gained and reset timestamp
-    vim.api.nvim_create_autocmd("FocusGained", {
-        group = group,
-        callback = function()
-            local last = M.read_number(M.usage_last_file)
-            if os.time() - last > 300 then -- Ignore if < 5min AFK
-                M.reset_last_usage()
-            end
-            if M.timer then
-                M.timer:start(0, timer_interval, vim.schedule_wrap(M.update_usage))
-            end
-        end
-    })
-
-    -- Final update on exit
-    vim.api.nvim_create_autocmd("VimLeave", {
-        group = group,
-        callback = function()
-            if M.timer then
-                M.timer:stop()
-                M.timer:close()
-            end
-            M.update_usage()
-        end
-    })
-
-    -- Create :Usage command
-    vim.api.nvim_create_user_command("Usage", M.display_usage, { bang = false })
+    vim.api.nvim_create_user_command("Usage", M.display_usage, { desc = "Show Neovim usage stats" })
 end
 
 return M
