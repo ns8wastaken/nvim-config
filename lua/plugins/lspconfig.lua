@@ -43,10 +43,9 @@ vim.lsp.enable("html")
 vim.lsp.config("html", { capabilities = capabilities })
 
 -- CSS
-local cssls_caps = vim.lsp.protocol.make_client_capabilities()
-cssls_caps.textDocument.completion.completionItem.snippetSupport = true -- Needed otherwise autocomplete wont work
+-- (blink's capabilities already include snippetSupport, which cssls needs for completion)
 vim.lsp.enable("cssls")
-vim.lsp.config("cssls", { capabilities = cssls_caps })
+vim.lsp.config("cssls", { capabilities = capabilities })
 
 -- Clangd
 vim.lsp.enable("clangd")
@@ -59,16 +58,16 @@ vim.lsp.config("lua_ls", {
 
     settings = {
         Lua = {
-            -- runtime = {
-            --     version = 'LuaJIT' -- (Neovim uses this)
-            -- },
+            runtime = {
+                version = "LuaJIT" -- (Neovim uses this)
+            },
             diagnostics = {
                 -- Recognize the `vim` global
                 globals = { "vim" }
             },
             workspace = {
-                -- Make the server aware of Neovim runtime files
-                library = vim.api.nvim_get_runtime_file("", true),
+                -- Make the server aware of Neovim's API (not every plugin, which is slow)
+                library = { vim.env.VIMRUNTIME },
                 checkThirdParty = false -- Optional: avoid prompt to configure third-party
             },
             telemetry = {

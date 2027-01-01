@@ -24,6 +24,15 @@
           default = customNeovim;
           nvim = customNeovim;
         };
+
+        # `nix run` launches the editor
+        apps.default = {
+          type = "app";
+          program = "${customNeovim}/bin/nvim";
+        };
+
+        # `nix fmt` formats the nix files
+        formatter = pkgs.alejandra;
       }
     )
     // {

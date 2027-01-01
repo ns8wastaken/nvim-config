@@ -11,9 +11,7 @@ vim.g.compile_mode = {
     -- bang_expansion = true,
 }
 
-local map = function(mode, bind, func, desc)
-    vim.keymap.set(mode, bind, func, { noremap = true, silent = true, desc = desc })
-end
+local map = require("config.util").map
 
 map('n', "<Leader>cc", "<cmd>Compile<cr>", "Compile")
 map('n', "<Leader>R", "<cmd>Recompile<cr>", "Recompile")

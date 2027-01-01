@@ -64,6 +64,12 @@ with pkgs.vimPlugins; [
   {plugin = nvim-notify;}
   {plugin = vim-easy-align;}
   {plugin = nvim-web-devicons;}
+  {plugin = which-key-nvim;}
+  {plugin = gitsigns-nvim;}
+  {
+    plugin = conform-nvim;
+    runtimeDeps = [pkgs.alejandra pkgs.stylua pkgs.ruff pkgs.prettierd];
+  }
 
   # --- Telescope shite ---
   {

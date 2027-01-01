@@ -1,4 +1,35 @@
-require("textcase").setup({
+local map = require("config.util").map
+local textcase = require("textcase")
+
+textcase.setup({
     default_keymappings_enabled = false
 })
 require("telescope").load_extension("textcase")
+
+-- Keymaps
+local prefix = "ga"     -- ga<key>: convert word, ga<KEY>: LSP rename
+local prefix_ops = "ge" -- ge<key>: operator
+
+local cases = {
+    { desc = "UPPER CASE",    func = "to_upper_case",    key = "u", lsp = "U" },
+    { desc = "lower case",    func = "to_lower_case",    key = "l", lsp = "L" },
+    { desc = "snake_case",    func = "to_snake_case",    key = "s", lsp = "S" },
+    { desc = "dash-case",     func = "to_dash_case",     key = "d", lsp = "D" },
+    { desc = "CONSTANT_CASE", func = "to_constant_case", key = "n", lsp = "N" },
+    { desc = "dot.case",      func = "to_dot_case",      key = ".", lsp = ">" },
+    { desc = "comma,case",    func = "to_comma_case",    key = ",", lsp = "<" },
+    { desc = "Phrase case",   func = "to_phrase_case",   key = "a", lsp = "A" },
+    { desc = "camelCase",     func = "to_camel_case",    key = "c", lsp = "C" },
+    { desc = "PascalCase",    func = "to_pascal_case",   key = "p", lsp = "P" },
+    { desc = "Title Case",    func = "to_title_case",    key = "t", lsp = "T" },
+    { desc = "path/case",     func = "to_path_case",     key = "f", lsp = "F" }
+}
+
+for _, case in ipairs(cases) do
+    local modes = { 'n', 'v' }
+    map(modes, prefix .. case.key, function() textcase.current_word(case.func) end, "Convert to: " .. case.desc)
+    map(modes, prefix .. case.lsp, function() textcase.lsp_rename(case.func) end, "LSP Rename: " .. case.desc)
+    map(modes, prefix_ops .. case.key, function() textcase.operator(case.func) end, "Operator: " .. case.desc)
+end
+
+map({ 'n', 'v' }, "ga.", "<cmd>TextCaseOpenTelescope<CR>", "Text case picker")

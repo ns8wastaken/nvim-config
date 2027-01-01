@@ -6,4 +6,4 @@ require("venv-selector").setup({
     }
 })
 
-vim.keymap.set("n", "<Leader>v", "<cmd>VenvSelect<cr>", { noremap = true, silent = true })
+require("config.util").map("n", "<Leader>v", "<cmd>VenvSelect<cr>", "Select Python venv")

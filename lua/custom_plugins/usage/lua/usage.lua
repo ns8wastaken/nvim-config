@@ -43,9 +43,9 @@ function M.format_time(seconds)
     local secs = seconds % 60
     return string.format(
         "You have %d hour%s, %d minute%s, and %d second%s on Neovim.",
-        hours,   vim.g.ternary(hours   == 1, "", 's'),
-        minutes, vim.g.ternary(minutes == 1, "", 's'),
-        secs,    vim.g.ternary(secs    == 1, "", 's')
+        hours,   hours   == 1 and "" or "s",
+        minutes, minutes == 1 and "" or "s",
+        secs,    secs    == 1 and "" or "s"
     )
 end
 
@@ -94,7 +94,7 @@ function M.display_usage()
     vim.keymap.set('n', 'q', "<cmd>close<cr>", { buffer = buf, silent = true })
 
     -- Timer for real-time updates
-    local update_timer = vim.loop.new_timer()
+    local update_timer = vim.uv.new_timer()
     update_timer:start(1000, 1000, vim.schedule_wrap(function()
         if not vim.api.nvim_win_is_valid(win) then
             update_timer:stop()
@@ -162,11 +162,14 @@ function M.setup(opts)
     M.reset_last_usage()
 
     -- Timer-based updates
-    M.timer = vim.loop.new_timer()
+    M.timer = vim.uv.new_timer()
     M.timer:start(0, timer_interval, vim.schedule_wrap(M.update_usage))
+
+    local group = vim.api.nvim_create_augroup("UsageTracking", { clear = true })
 
     -- Stop timer on focus lost
     vim.api.nvim_create_autocmd("FocusLost", {
+        group = group,
         callback = function()
             if M.timer then
                 M.timer:stop()
@@ -176,6 +179,7 @@ function M.setup(opts)
 
     -- Resume timer on focus gained and reset timestamp
     vim.api.nvim_create_autocmd("FocusGained", {
+        group = group,
         callback = function()
             local last = M.read_number(M.usage_last_file)
             if os.time() - last > 300 then -- Ignore if < 5min AFK
@@ -189,6 +193,7 @@ function M.setup(opts)
 
     -- Final update on exit
     vim.api.nvim_create_autocmd("VimLeave", {
+        group = group,
         callback = function()
             if M.timer then
                 M.timer:stop()

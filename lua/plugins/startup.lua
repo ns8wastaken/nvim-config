@@ -32,7 +32,7 @@ require("startup").setup({
         margin = 5,
         content = {
             { "Find File",    "Telescope find_files",              "<Leader>ff" },
-            { "Find Word",    "Telescope live_grep",               "<Leader>lg" },
+            { "Find Word",    "Telescope live_grep",               "<Leader>fg" },
             { "Recent Files", "Telescope oldfiles",                "<Leader>of" },
             { "File Browser", "Telescope file_browser",            "<Leader>fb" },
             { "Colorschemes", "Telescope colorscheme",             "<Leader>cs" },

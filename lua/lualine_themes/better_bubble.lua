@@ -24,7 +24,7 @@ local theme = {
     inactive = { c = { fg = colors.white, bg = colors.transparent } }
 }
 
-M = {
+local M = {
     options = {
         theme = theme,
         component_separators = "",
